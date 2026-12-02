@@ -10,7 +10,15 @@ pub struct SignalLamp {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct PacketDetail {
+    pub label: String,
+    pub value: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Observation {
+    pub signal_lamps: Vec<SignalLamp>,
+    pub details: Vec<PacketDetail>,
     pub key: String,
     pub station_id: u32,
     pub kind: String,
@@ -21,8 +29,6 @@ pub struct Observation {
     pub station_type: u8,
     pub terminated: bool,
     pub received_ms: u64,
-    pub details: Vec<String>,
-    pub signal_lamps: Vec<SignalLamp>,
 }
 
 #[derive(Clone, Debug, Serialize)]

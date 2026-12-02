@@ -1,4 +1,4 @@
-use crate::model::{Observation, SignalLamp};
+use crate::model::{Observation, PacketDetail, SignalLamp};
 use c_its_parser::{Headers, ItsMessage, de};
 
 /// Strip only validated, unfragmented 802.11 data + LLC/SNAP headers.
@@ -62,13 +62,14 @@ fn infrastructure(
     station_id: u32,
     kind: &str,
     received_ms: u64,
-    details: Vec<String>,
 ) -> Result<Observation, String> {
     let position = geonetworking
         .and_then(|packet| packet.source_position_vector())
         .ok_or("GeoNetworking-Quellposition fehlt")?;
     let (latitude, longitude) = coordinates(position.latitude, position.longitude)?;
     Ok(Observation {
+        details: Vec::new(),
+        signal_lamps: Vec::new(),
         key: format!("{}:{station_id}", kind.to_ascii_lowercase()),
         station_id,
         kind: kind.into(),
@@ -79,29 +80,10 @@ fn infrastructure(
         station_type: 0,
         terminated: false,
         received_ms,
-        details,
-        signal_lamps: Vec::new(),
     })
 }
 
-use c_its_parser::standards::dsrc_2_2_1::etsi_its_dsrc::{
-    IntersectionAccessPoint, MovementPhaseState, PriorityRequestType, VehicleID,
-};
-
-fn phase_name(state: MovementPhaseState) -> &'static str {
-    match state {
-        MovementPhaseState::unavailable => "unbekannt",
-        MovementPhaseState::dark => "dunkel",
-        MovementPhaseState::stop_Then_Proceed => "rot blinkend (Halt, dann fahren)",
-        MovementPhaseState::stop_And_Remain => "rot",
-        MovementPhaseState::pre_Movement => "rot-gelb",
-        MovementPhaseState::permissive_Movement_Allowed => "grün (bedingt)",
-        MovementPhaseState::protected_Movement_Allowed => "grün (geschützt)",
-        MovementPhaseState::permissive_clearance => "gelb (bedingt)",
-        MovementPhaseState::protected_clearance => "gelb (geschützt)",
-        MovementPhaseState::caution_Conflicting_Traffic => "gelb blinkend",
-    }
-}
+use c_its_parser::standards::dsrc_2_2_1::etsi_its_dsrc::{MovementPhaseState, VehicleID};
 
 fn phase_color(state: MovementPhaseState) -> &'static str {
     match state {
@@ -117,28 +99,11 @@ fn phase_color(state: MovementPhaseState) -> &'static str {
     }
 }
 
-fn access_point(point: &IntersectionAccessPoint) -> String {
-    match point {
-        IntersectionAccessPoint::lane(id) => format!("Spur {}", id.0),
-        IntersectionAccessPoint::approach(id) => format!("Zufahrt {}", id.0),
-        IntersectionAccessPoint::connection(id) => format!("Verbindung {}", id.0),
-        _ => "unbekannter Zugangspunkt".into(),
-    }
-}
-
-fn request_type(value: PriorityRequestType) -> &'static str {
-    match value {
-        PriorityRequestType::priorityRequestTypeReserved => "reserviert",
-        PriorityRequestType::priorityRequest => "Prioritätsanforderung",
-        PriorityRequestType::priorityRequestUpdate => "Aktualisierung der Prioritätsanforderung",
-        PriorityRequestType::priorityCancellation => "Stornierung der Prioritätsanforderung",
-        _ => "unbekannte Anforderung",
-    }
-}
-
 fn observation(message: ItsMessage<'_>, received_ms: u64) -> Result<Observation, String> {
     use c_its_parser::standards::cam_1_4_1::cam_pdu_descriptions::HighFrequencyContainer;
     let mut out = Observation {
+        details: Vec::new(),
+        signal_lamps: Vec::new(),
         key: String::new(),
         station_id: 0,
         kind: String::new(),
@@ -149,8 +114,6 @@ fn observation(message: ItsMessage<'_>, received_ms: u64) -> Result<Observation,
         station_type: 0,
         terminated: false,
         received_ms,
-        details: Vec::new(),
-        signal_lamps: Vec::new(),
     };
     match message {
         ItsMessage::Cam { etsi, .. } => {
@@ -159,11 +122,120 @@ fn observation(message: ItsMessage<'_>, received_ms: u64) -> Result<Observation,
             out.kind = "CAM".into();
             let params = &etsi.cam.cam_parameters;
             out.station_type = params.basic_container.station_type.0;
+            detail(
+                &mut out,
+                "Stationstyp",
+                station_type(params.basic_container.station_type.0),
+            );
+            let altitude = params
+                .basic_container
+                .reference_position
+                .altitude
+                .altitude_value
+                .0;
+            if altitude != 800001 {
+                detail(
+                    &mut out,
+                    "Höhe",
+                    format!("{:.2} m", f64::from(altitude) / 100.),
+                );
+            }
+            detail(
+                &mut out,
+                "Positionsgenauigkeit",
+                format!(
+                    "{:?}",
+                    params
+                        .basic_container
+                        .reference_position
+                        .position_confidence_ellipse
+                ),
+            );
+            detail(
+                &mut out,
+                "Erzeugungszeit (ms modulo 65536)",
+                etsi.cam.generation_delta_time.0,
+            );
+            if let Some(low) = &params.low_frequency_container {
+                detail(
+                    &mut out,
+                    "Fahrzeugrolle, Beleuchtung und Historie",
+                    format!("{low:?}"),
+                );
+            }
+            if let Some(special) = &params.special_vehicle_container {
+                detail(&mut out, "Sonderfahrzeug", format!("{special:?}"));
+            }
             let pos = &params.basic_container.reference_position;
             (out.latitude, out.longitude) = coordinates(pos.latitude.0, pos.longitude.0)?;
             if let HighFrequencyContainer::basicVehicleContainerHighFrequency(hf) =
                 &params.high_frequency_container
             {
+                detail(
+                    &mut out,
+                    "Fahrtrichtung",
+                    match hf.drive_direction {
+                        c_its_parser::standards::cdd_1_3_1_1::its_container::DriveDirection::forward => "Vorwärts",
+                        c_its_parser::standards::cdd_1_3_1_1::its_container::DriveDirection::backward => "Rückwärts",
+                        _ => "Nicht verfügbar",
+                    },
+                );
+                if hf.vehicle_length.vehicle_length_value.0 < 1023 {
+                    detail(
+                        &mut out,
+                        "Fahrzeuglänge",
+                        format!(
+                            "{:.1} m",
+                            f64::from(hf.vehicle_length.vehicle_length_value.0) / 10.
+                        ),
+                    );
+                }
+                if hf.vehicle_width.0 < 62 {
+                    detail(
+                        &mut out,
+                        "Fahrzeugbreite",
+                        format!("{:.1} m", f64::from(hf.vehicle_width.0) / 10.),
+                    );
+                }
+                if hf
+                    .longitudinal_acceleration
+                    .longitudinal_acceleration_value
+                    .0
+                    != 161
+                {
+                    detail(
+                        &mut out,
+                        "Längsbeschleunigung",
+                        format!(
+                            "{:.1} m/s²",
+                            f64::from(
+                                hf.longitudinal_acceleration
+                                    .longitudinal_acceleration_value
+                                    .0
+                            ) / 10.
+                        ),
+                    );
+                }
+                if let Some(lane) = &hf.lane_position {
+                    detail(&mut out, "Fahrspur (ETSI)", lane.0);
+                }
+                if let Some(angle) = &hf.steering_wheel_angle {
+                    detail(
+                        &mut out,
+                        "Lenkwinkel / Genauigkeit (ETSI)",
+                        format!("{angle:?}"),
+                    );
+                }
+                detail(
+                    &mut out,
+                    "Gierrate / Genauigkeit (ETSI)",
+                    format!("{:?}", hf.yaw_rate),
+                );
+                detail(
+                    &mut out,
+                    "Krümmung / Genauigkeit (ETSI)",
+                    format!("{:?}", hf.curvature),
+                );
                 if hf.speed.speed_value.0 < 16383 {
                     out.speed_kmh = Some(f64::from(hf.speed.speed_value.0) * 0.036);
                 }
@@ -178,6 +250,34 @@ fn observation(message: ItsMessage<'_>, received_ms: u64) -> Result<Observation,
             out.key = format!("denm:{}:{}", out.station_id, m.action_id.sequence_number.0);
             out.kind = "DENM".into();
             out.station_type = m.station_type.0;
+            detail(&mut out, "Ereignisnummer", m.action_id.sequence_number.0);
+            detail(
+                &mut out,
+                "Erkennungszeit (ms seit 01.01.2004 UTC)",
+                m.detection_time.0,
+            );
+            detail(
+                &mut out,
+                "Referenzzeit (ms seit 01.01.2004 UTC)",
+                m.reference_time.0,
+            );
+            detail(
+                &mut out,
+                "Gültigkeitsdauer",
+                format!("{} s", m.validity_duration.0),
+            );
+            if let Some(situation) = &etsi.denm.situation {
+                detail(
+                    &mut out,
+                    "Ereignisursache / Untertyp (ETSI)",
+                    format!("{:?}", situation.event_type),
+                );
+                detail(
+                    &mut out,
+                    "Informationsqualität",
+                    situation.information_quality.0,
+                );
+            }
             out.terminated = m.termination.is_some();
             if !out.terminated {
                 (out.latitude, out.longitude) =
@@ -190,6 +290,34 @@ fn observation(message: ItsMessage<'_>, received_ms: u64) -> Result<Observation,
             out.key = format!("denm:{}:{}", out.station_id, m.action_id.sequence_number.0);
             out.kind = "DENM".into();
             out.station_type = m.station_type.0;
+            detail(&mut out, "Ereignisnummer", m.action_id.sequence_number.0);
+            detail(
+                &mut out,
+                "Erkennungszeit (ms seit 01.01.2004 UTC)",
+                m.detection_time.0,
+            );
+            detail(
+                &mut out,
+                "Referenzzeit (ms seit 01.01.2004 UTC)",
+                m.reference_time.0,
+            );
+            detail(
+                &mut out,
+                "Gültigkeitsdauer",
+                format!("{} s", m.validity_duration.0),
+            );
+            if let Some(situation) = &etsi.denm.situation {
+                detail(
+                    &mut out,
+                    "Ereignisursache / Untertyp (ETSI)",
+                    format!("{:?}", situation.event_type),
+                );
+                detail(
+                    &mut out,
+                    "Informationsqualität",
+                    situation.information_quality.0,
+                );
+            }
             out.terminated = m.termination.is_some();
             if !out.terminated {
                 (out.latitude, out.longitude) =
@@ -201,132 +329,207 @@ fn observation(message: ItsMessage<'_>, received_ms: u64) -> Result<Observation,
             etsi,
             ..
         } => {
-            let mut details = Vec::new();
-            let mut signal_lamps = Vec::new();
-            for intersection in &etsi.spat.intersections.0 {
-                for movement in &intersection.states.0 {
-                    if let Some(current) = movement.state_time_speed.0.first() {
-                        signal_lamps.push(SignalLamp {
-                            group: movement.signal_group.0,
-                            color: phase_color(current.event_state).into(),
-                        });
-                    }
-                    for event in &movement.state_time_speed.0 {
-                        let mut text = format!(
-                            "Kreuzung {} · Signalgruppe {}: {}",
-                            intersection.id.id.0,
-                            movement.signal_group.0,
-                            phase_name(event.event_state)
-                        );
-                        if let Some(timing) = &event.timing {
-                            if timing.min_end_time.0 != 36001 {
-                                text.push_str(&format!(
-                                    " · frühester Wechsel bei {:.1} s in der UTC-Stunde",
-                                    f64::from(timing.min_end_time.0) / 10.0
-                                ));
-                            }
-                            if let Some(max) = &timing.max_end_time
-                                && max.0 != 36001
-                            {
-                                text.push_str(&format!(
-                                    " (spätestens {:.1} s)",
-                                    f64::from(max.0) / 10.0
-                                ));
-                            }
-                        }
-                        details.push(text);
-                    }
-                }
-            }
-            let mut observation = infrastructure(
+            let mut out = infrastructure(
                 geonetworking,
                 etsi.header.station_id.0,
                 "SPATEM",
                 received_ms,
-                details,
             )?;
-            observation.signal_lamps = signal_lamps;
-            return Ok(observation);
+            for intersection in &etsi.spat.intersections.0 {
+                let id = intersection_id(&intersection.id);
+                detail(&mut out, "Kreuzung", &id);
+                for state in &intersection.states.0 {
+                    if let Some(current) = state.state_time_speed.0.first() {
+                        out.signal_lamps.push(SignalLamp {
+                            group: state.signal_group.0,
+                            color: phase_color(current.event_state).into(),
+                        });
+                    }
+                    for event in &state.state_time_speed.0 {
+                        detail(
+                            &mut out,
+                            &format!("Kreuzung {id} · Signalgruppe {}", state.signal_group.0),
+                            phase_name(&format!("{:?}", event.event_state)),
+                        );
+                        if let Some(timing) = &event.timing {
+                            detail(
+                                &mut out,
+                                "Schaltzeitmarken (0,1 s seit Stundenbeginn; 36000/36001 Sonderwerte)",
+                                format!(
+                                    "frühestens {}; spätestens {}; wahrscheinlich {}",
+                                    timing.min_end_time.0,
+                                    timing
+                                        .max_end_time
+                                        .as_ref()
+                                        .map(|t| t.0.to_string())
+                                        .unwrap_or_else(|| "–".into()),
+                                    timing
+                                        .likely_time
+                                        .as_ref()
+                                        .map(|t| t.0.to_string())
+                                        .unwrap_or_else(|| "–".into())
+                                ),
+                            );
+                        }
+                    }
+                }
+            }
+            return Ok(out);
         }
         ItsMessage::Mapem {
             geonetworking,
             etsi,
             ..
         } => {
-            let mut details = Vec::new();
+            let mut out = infrastructure(
+                geonetworking,
+                etsi.header.station_id.0,
+                "MAPEM",
+                received_ms,
+            )?;
+            detail(&mut out, "Kartenrevision", etsi.map.msg_issue_revision.0);
             if let Some(intersections) = &etsi.map.intersections {
                 for intersection in &intersections.0 {
+                    let id = intersection_id(&intersection.id);
+                    detail(&mut out, "Kreuzung", &id);
                     for lane in &intersection.lane_set.0 {
+                        detail(
+                            &mut out,
+                            &format!("Kreuzung {id} · Spur {}", lane.lane_id.0),
+                            format!(
+                                "Zufahrt {:?}; Ausfahrt {:?}",
+                                lane.ingress_approach, lane.egress_approach
+                            ),
+                        );
                         if let Some(connections) = &lane.connects_to {
                             for connection in &connections.0 {
-                                if let Some(group) = &connection.signal_group {
-                                    details.push(format!(
-                                        "Kreuzung {} · Spur {} → Spur {} · Signalgruppe {}",
-                                        intersection.id.id.0,
+                                detail(
+                                    &mut out,
+                                    "Fahrbeziehung",
+                                    format!(
+                                        "Spur {} → Spur {}; Signalgruppe {}",
                                         lane.lane_id.0,
                                         connection.connecting_lane.lane.0,
-                                        group.0
-                                    ));
-                                }
+                                        connection
+                                            .signal_group
+                                            .as_ref()
+                                            .map(|g| g.0.to_string())
+                                            .unwrap_or_else(|| "–".into())
+                                    ),
+                                );
                             }
                         }
                     }
                 }
             }
-            return infrastructure(
-                geonetworking,
-                etsi.header.station_id.0,
-                "MAPEM",
-                received_ms,
-                details,
-            );
+            return Ok(out);
         }
         ItsMessage::Srem {
             geonetworking,
             etsi,
             ..
         } => {
+            let mut out =
+                infrastructure(geonetworking, etsi.header.station_id.0, "SREM", received_ms)?;
             let requester = match &etsi.srm.requestor.id {
                 VehicleID::stationID(id) => format!("ITS-Station {}", id.0),
                 VehicleID::entityID(id) => format!("temporäre ID {:02X?}", id.0.as_ref()),
             };
-            let mut details = vec![format!(
-                "Absender: {requester} · ITS-PDU-Station {}",
-                etsi.header.station_id.0
-            )];
+            detail(&mut out, "Absender", requester);
             if let Some(requests) = &etsi.srm.requests {
                 for package in &requests.0 {
                     let request = &package.request;
-                    let mut text = format!(
-                        "{} {} für Kreuzung {}: {}",
-                        request_type(request.request_type),
-                        request.request_id.0,
-                        request.id.id.0,
-                        access_point(&request.in_bound_lane)
+                    detail(&mut out, "Kreuzung", intersection_id(&request.id));
+                    detail(&mut out, "Anfrage-ID", request.request_id.0);
+                    detail(
+                        &mut out,
+                        "Prioritätsanfrage",
+                        format!("{:?}", request.request_type),
                     );
-                    if let Some(out) = &request.out_bound_lane {
-                        text.push_str(&format!(" → {}", access_point(out)));
+                    detail(&mut out, "Zufahrt", format!("{:?}", request.in_bound_lane));
+                    if let Some(lane) = &request.out_bound_lane {
+                        detail(&mut out, "Ausfahrt", format!("{lane:?}"));
+                    }
+                    if let Some(minute) = &package.minute {
+                        detail(&mut out, "Ankunft (Minute des Jahres)", minute.0);
                     }
                     if let Some(second) = &package.second {
-                        text.push_str(&format!(
-                            " · Ankunft {:.3} s in der Minute",
-                            f64::from(second.0) / 1000.0
-                        ));
+                        detail(&mut out, "Ankunft (ms in Minute)", second.0);
                     }
                     if let Some(duration) = &package.duration {
-                        text.push_str(&format!(" · Dauer {:.3} s", f64::from(duration.0) / 1000.0));
+                        detail(&mut out, "Angefragte Dauer (ms)", duration.0);
                     }
-                    details.push(text);
                 }
             }
-            return infrastructure(
-                geonetworking,
-                etsi.header.station_id.0,
-                "SREM",
-                received_ms,
-                details,
-            );
+            return Ok(out);
         }
     }
     Ok(out)
+}
+
+fn detail(out: &mut Observation, label: &str, value: impl std::fmt::Display) {
+    // Bound the data passed to the WebView even for large optional containers.
+    if out.details.len() < 128 {
+        out.details.push(PacketDetail {
+            label: label.into(),
+            value: {
+                let text = value.to_string();
+                let mut bounded: String = text.chars().take(2048).collect();
+                if text.chars().count() > 2048 {
+                    bounded.push_str(" … (gekürzt)");
+                }
+                bounded
+            },
+        });
+    }
+}
+
+fn intersection_id(
+    id: &c_its_parser::standards::dsrc_2_2_1::etsi_its_dsrc::IntersectionReferenceID,
+) -> String {
+    format!(
+        "{} / {}",
+        id.region
+            .as_ref()
+            .map(|r| r.0.to_string())
+            .unwrap_or_else(|| "Region nicht angegeben".into()),
+        id.id.0
+    )
+}
+
+fn phase_name(state: &str) -> String {
+    match state {
+        "unavailable" => "Nicht verfügbar",
+        "dark" => "Dunkel / ausgeschaltet",
+        "stop_Then_Proceed" => "Halt, danach Weiterfahrt erlaubt",
+        "stop_And_Remain" => "Halt / Rot",
+        "pre_Movement" => "Vorbereitungsphase",
+        "permissive_Movement_Allowed" => "Freigabe mit Wartepflicht",
+        "protected_Movement_Allowed" => "Geschützte Freigabe / Grün",
+        "permissive_clearance" => "Räumphase mit Wartepflicht",
+        "protected_clearance" => "Geschützte Räumphase / Gelb",
+        "caution_Conflicting_Traffic" => "Vorsicht, kreuzender Verkehr",
+        _ => state,
+    }
+    .into()
+}
+
+fn station_type(value: u8) -> String {
+    let name = match value {
+        0 => "Unbekannt",
+        1 => "Fußgänger",
+        2 => "Radfahrer",
+        3 => "Moped",
+        4 => "Motorrad",
+        5 => "Pkw",
+        6 => "Bus",
+        7 => "Leichter Lkw",
+        8 => "Schwerer Lkw",
+        9 => "Anhänger",
+        10 => "Sonderfahrzeug",
+        11 => "Straßenbahn",
+        15 => "Straßeninfrastruktur",
+        _ => "Weiterer Typ",
+    };
+    format!("{name} ({value})")
 }

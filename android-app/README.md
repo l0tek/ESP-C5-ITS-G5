@@ -30,6 +30,17 @@ Die Karte nutzt lokal mitgeliefertes Leaflet 1.9.4 und OpenStreetMap-Kacheln.
   GeoNetworking-Quellposition dargestellt.
 - CAM v1.4.1, DENM v1.3.1 / v2.2.1 sowie MAPEM, SPATEM und SREM über
   `c-its-parser` 2.4.2.
+- Marker öffnen eine aufklappbare Paketdetailansicht: CAM-Fahrzeugtyp,
+  Abmessungen, Beschleunigung, Höhe und optionale Fahrzeugcontainer;
+  DENM-Erkennungs-/Referenzzeit, Gültigkeitsdauer und Ereigniscodes;
+  MAPEM-Kreuzungen, Fahrspuren und Verbindungen mit Signalgruppen;
+  SPATEM-Signalzustände und Schaltzeitmarken; SREM-Prioritätsanfragen,
+  Zufahrten und übertragene Ankunftszeiten.
+  Komplexe ETSI-Felder erscheinen teilweise in technischer Darstellung.
+  Zeitmarken sind übertragene Werte, keine Restzeitprognose. Fahrspuren werden
+  zunächst als Details angezeigt; geometrische Fahrspuroverlays folgen separat.
+  Die Ansicht enthält höchstens 128 Detailfelder pro Objekt und kürzt einzelne
+  Werte nach 2048 Zeichen. Die Rohpakete im PCAP-Puffer bleiben vollständig.
 - Positionen, Stations-ID, CAM-Geschwindigkeit und Richtung; DENM-Ereignisse
   werden anhand von Action-ID und Sequenznummer unterschieden. Abmeldungen
   entfernen das passende Ereignis.

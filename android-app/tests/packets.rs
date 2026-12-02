@@ -205,6 +205,12 @@ fn denm_decodes_and_cancellation_removes_only_matching_action() {
     d.insert(decode_frame(&encode(1, None), 1).unwrap());
     d.insert(decode_frame(&encode(2, None), 1).unwrap());
     assert_eq!(d.objects.len(), 2);
+    assert!(
+        d.objects["denm:42:1"]
+            .details
+            .iter()
+            .any(|d| d.label == "Gültigkeitsdauer" && d.value == "60 s")
+    );
     d.insert(decode_frame(&encode(1, Some(Termination::isCancellation)), 2).unwrap());
     assert_eq!(d.objects.len(), 1);
     assert!(d.objects.contains_key("denm:42:2"));
@@ -289,6 +295,22 @@ fn cam_speed_heading_and_unavailable_values() {
     let item = decode_frame(&encode(1000, 900), 0).unwrap();
     assert_eq!(item.speed_kmh, Some(36.));
     assert_eq!(item.heading, Some(90.));
+    assert!(
+        item.details
+            .iter()
+            .any(|d| d.label == "Fahrzeuglänge" && d.value == "4.5 m")
+    );
+    assert!(
+        item.details
+            .iter()
+            .any(|d| d.label == "Fahrzeugbreite" && d.value == "1.8 m")
+    );
+    assert!(
+        !item
+            .details
+            .iter()
+            .any(|d| d.label == "Längsbeschleunigung")
+    );
     let item = decode_frame(&encode(16383, 3601), 0).unwrap();
     assert_eq!(item.speed_kmh, None);
     assert_eq!(item.heading, None);
@@ -337,4 +359,233 @@ fn denm_v2_event_position() {
     assert_eq!(out.key, "denm:73:8");
     assert_eq!(out.kind, "DENM");
     assert!((out.latitude - 53.551086).abs() < 1e-7);
+}
+
+#[test]
+fn spatem_signal_groups_and_time_marks_reach_popup_data() {
+    use c_its_parser::standards::{
+        cdd_2_2_1::etsi_its_cdd::{ItsPduHeader, MessageId, OrdinalNumber1B, StationId},
+        dsrc_2_2_1::etsi_its_dsrc::*,
+        spatem_2_2_1::spatem_pdu_descriptions::SPATEM,
+    };
+    use c_its_parser::{EncodingRules, ItsMessage};
+    let event = MovementEvent::new(
+        MovementPhaseState::stop_And_Remain,
+        Some(TimeChangeDetails::new(
+            None,
+            TimeMark(123),
+            Some(TimeMark(145)),
+            None,
+            None,
+            None,
+        )),
+        None,
+        None,
+    );
+    let state = MovementState::new(
+        None,
+        SignalGroupID(7),
+        MovementEventList(vec![event]),
+        None,
+        None,
+    );
+    let intersection = IntersectionState::new(
+        None,
+        IntersectionReferenceID::new(Some(RoadRegulatorID(3)), IntersectionID(42)),
+        MsgCount(1),
+        IntersectionStatusObject(Default::default()),
+        None,
+        None,
+        None,
+        MovementList(vec![state]),
+        None,
+        None,
+    );
+    let etsi = SPATEM::new(
+        ItsPduHeader::new(OrdinalNumber1B(2), MessageId(4), StationId(99)),
+        SPAT::new(None, None, IntersectionStateList(vec![intersection]), None),
+    );
+    let bytes = ItsMessage::Spatem {
+        geonetworking: None,
+        transport: None,
+        etsi: Box::new(etsi),
+    }
+    .encode(EncodingRules::UPER)
+    .unwrap();
+    let item = decode_frame(&demo::wrap_uper(&bytes, 2004), 123).unwrap();
+    assert_eq!(item.kind, "SPATEM");
+    assert!(
+        item.details
+            .iter()
+            .any(|d| d.label == "Kreuzung" && d.value == "3 / 42")
+    );
+    assert!(
+        item.details
+            .iter()
+            .any(|d| d.label.contains("Signalgruppe 7") && d.value == "Halt / Rot")
+    );
+    assert!(
+        item.details
+            .iter()
+            .any(|d| d.value.contains("frühestens 123; spätestens 145"))
+    );
+    let json = serde_json::to_value(item).unwrap();
+    assert!(json["details"].as_array().unwrap().len() >= 3);
+}
+
+#[test]
+fn srem_request_lane_and_arrival_reach_popup_data() {
+    use c_its_parser::standards::{
+        cdd_2_2_1::etsi_its_cdd::{ItsPduHeader, MessageId, OrdinalNumber1B, StationID, StationId},
+        dsrc_2_2_1::etsi_its_dsrc::*,
+        srem_2_2_1::srem_pdu_descriptions::SREM,
+    };
+    use c_its_parser::{EncodingRules, ItsMessage};
+    let request = SignalRequest::new(
+        IntersectionReferenceID::new(None, IntersectionID(42)),
+        RequestID(5),
+        PriorityRequestType::priorityRequest,
+        IntersectionAccessPoint::lane(LaneID(7)),
+        None,
+        None,
+    );
+    let package = SignalRequestPackage::new(
+        request,
+        Some(MinuteOfTheYear(100)),
+        Some(DSecond(1234)),
+        Some(DSecond(5000)),
+        None,
+    );
+    let requestor = RequestorDescription::new(
+        VehicleID::stationID(StationID(99)),
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+    );
+    let etsi = SREM::new(
+        ItsPduHeader::new(OrdinalNumber1B(2), MessageId(9), StationId(99)),
+        SignalRequestMessage::new(
+            None,
+            DSecond(1000),
+            None,
+            Some(SignalRequestList(vec![package])),
+            requestor,
+            None,
+        ),
+    );
+    let bytes = ItsMessage::Srem {
+        geonetworking: None,
+        transport: None,
+        etsi: Box::new(etsi),
+    }
+    .encode(EncodingRules::UPER)
+    .unwrap();
+    let item = decode_frame(&demo::wrap_uper(&bytes, 2007), 123).unwrap();
+    assert_eq!(item.kind, "SREM");
+    assert!(
+        item.details
+            .iter()
+            .any(|d| d.label == "Anfrage-ID" && d.value == "5")
+    );
+    assert!(
+        item.details
+            .iter()
+            .any(|d| d.label == "Zufahrt" && d.value.contains('7'))
+    );
+    assert!(
+        item.details
+            .iter()
+            .any(|d| d.label == "Ankunft (ms in Minute)" && d.value == "1234")
+    );
+}
+
+#[test]
+fn mapem_lane_connections_keep_intersection_and_signal_group() {
+    use c_its_parser::standards::{
+        cdd_2_2_1::etsi_its_cdd::{
+            ItsPduHeader, Latitude, Longitude, MessageId, OrdinalNumber1B, StationId,
+        },
+        dsrc_2_2_1::etsi_its_dsrc::*,
+        mapem_2_2_1::mapem_pdu_descriptions::MAPEM,
+    };
+    use c_its_parser::{EncodingRules, ItsMessage};
+    let nodes = NodeListXY::nodes(NodeSetXY(vec![
+        NodeXY::new(
+            NodeOffsetPointXY::node_XY1(NodeXY20b::new(OffsetB10(0), OffsetB10(0))),
+            None,
+        ),
+        NodeXY::new(
+            NodeOffsetPointXY::node_XY1(NodeXY20b::new(OffsetB10(100), OffsetB10(100))),
+            None,
+        ),
+    ]));
+    let lane = GenericLane::new(
+        LaneID(7),
+        None,
+        Some(ApproachID(1)),
+        None,
+        LaneAttributes::new(
+            LaneDirection(Default::default()),
+            LaneSharing(Default::default()),
+            LaneTypeAttributes::vehicle(LaneAttributesVehicle(Default::default())),
+            None,
+        ),
+        None,
+        nodes,
+        Some(ConnectsToList(vec![Connection::new(
+            ConnectingLane::new(LaneID(8), None),
+            None,
+            Some(SignalGroupID(3)),
+            None,
+            None,
+        )])),
+        None,
+        None,
+    );
+    let intersection = IntersectionGeometry::new(
+        None,
+        IntersectionReferenceID::new(None, IntersectionID(42)),
+        MsgCount(1),
+        Position3D::new(Latitude(0), Longitude(0), None, None),
+        None,
+        None,
+        LaneList(vec![lane]),
+        None,
+        None,
+    );
+    let map = MapData::new(
+        None,
+        MsgCount(1),
+        None,
+        None,
+        Some(IntersectionGeometryList(vec![intersection])),
+        None,
+        None,
+        None,
+        None,
+    );
+    let etsi = MAPEM::new(
+        ItsPduHeader::new(OrdinalNumber1B(2), MessageId(5), StationId(99)),
+        map,
+    );
+    let bytes = ItsMessage::Mapem {
+        geonetworking: None,
+        transport: None,
+        etsi: Box::new(etsi),
+    }
+    .encode(EncodingRules::UPER)
+    .unwrap();
+    let item = decode_frame(&demo::wrap_uper(&bytes, 2003), 123).unwrap();
+    assert_eq!(item.kind, "MAPEM");
+    assert!(
+        item.details
+            .iter()
+            .any(|d| d.label == "Fahrbeziehung" && d.value == "Spur 7 → Spur 8; Signalgruppe 3")
+    );
 }

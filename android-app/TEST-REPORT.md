@@ -114,3 +114,42 @@ von Git ausgeschlossen. Die Quellen und der Bericht sind im Projekt enthalten.
   20-Sekunden-Zeitlimit des frisch gestarteten Emulators. Der Hinweis und der
   wieder aktivierte Auswahlbutton wurden danach im WebView bestätigt.
 - Kein physisches Telefon angeschlossen; das Update dort ist noch zu bestätigen.
+
+## Paketdetails vom 2. Dezember 2026
+
+- Marker-Popups enthalten eine aufklappbare Detailansicht für CAM, DENM,
+  MAPEM, SPATEM und SREM. CAM ergänzt unter anderem Fahrzeugabmessungen,
+  Stationstyp, Höhe und Beschleunigung; DENM ergänzt Ereignisnummer,
+  Erkennungs-/Referenzzeit, Gültigkeitsdauer und optionale Ereigniscodes.
+- MAPEM zeigt Kreuzungen und Fahrspurverbindungen einschließlich Signalgruppe;
+  SPATEM zeigt übersetzte Signalzustände je Kreuzung/Signalgruppe sowie
+  übertragene Schaltzeitmarken. SREM zeigt Prioritätsanfragen, Zu-/Ausfahrten
+  und optionale Ankunftszeiten. Zeitmarken werden nicht als Countdown ausgegeben.
+- Komplexe ETSI-Container werden teilweise technisch dargestellt. Pro Objekt
+  werden maximal 128 Detailfelder mit jeweils 2048 Zeichen übertragen;
+  gekürzte Werte sind gekennzeichnet. Geometrische Spurzeichnungen und eine
+  automatische Verknüpfung von MAPEM/SPATEM sind noch nicht umgesetzt.
+- `cargo test --locked`: 1 Unit-Test und 22 Integrationstests erfolgreich.
+  Zusätzliche ASN.1-Rundlauftests prüfen SPATEM-Signalgruppen/Zeitmarken,
+  MAPEM-Fahrspurverbindungen und SREM-Ankunftsangaben. Bestehende CAM-/DENM-Tests
+  prüfen zusätzlich Abmessungen, nicht verfügbare Beschleunigung und Gültigkeit.
+- `cargo check --locked --features desktop`, `cargo fmt --check` und
+  `git diff --check` erfolgreich. Für Hostprüfungen wurden Debugsymbole mit
+  `CARGO_PROFILE_DEV_DEBUG=0` / `CARGO_PROFILE_TEST_DEBUG=0` deaktiviert.
+- Browserprüfung mit echtem Leaflet in Chromium und mobiler Bildschirmgröße:
+  Detailfelder, sichere Textausgabe, Markerentfernung und Aktualisierung sowie
+  Erhalt von Aufklappzustand und Scrollposition erfolgreich. Nach dem Aufklappen
+  passt Leaflet das Popup an; dessen Grenzen liegen innerhalb der Karte.
+  Wiederholbar mit `tests/map_popup.py` und `tests/requirements-map.txt`;
+  optional `CHROMIUM_EXECUTABLE` für einen vorhandenen Chromium-Browser setzen.
+- Der erste Host-Linklauf scheiterte bei fast voller Systempartition.
+  Nach `cargo clean --profile dev` und Wiederholung mit kleineren Debugartefakten
+  waren sämtliche Prüfungen erfolgreich.
+- Keine neue Prüfung an einem physischen Android-Gerät oder Funkempfänger.
+  Browserprüfung und synthetische Pakettests ersetzen keinen Hardwaretest.
+- ARM64-APK über `scripts/build-android.sh` gebaut: finale Version **0.1.12**,
+  `versionCode` **13**, 20.788.151 Bytes. Der vorherige Build 0.1.11 wurde vor
+  der abschließenden Popup-Korrektur erstellt; beide Versionsnummern bleiben
+  verbraucht. Paket-ID `org.l0tek.citsmap`, Manifestversion und SHA256 geprüft.
+  `apksigner verify` erfolgreich; Zertifikat identisch mit der vorhandenen
+  ARM64-APK 0.1.5. APK: `dist/cits-map-0.1.12-android-arm64.apk`.

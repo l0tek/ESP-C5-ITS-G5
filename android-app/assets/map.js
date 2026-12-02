@@ -33,8 +33,16 @@
       if (!text) continue;
       const row=document.createElement('div');row.textContent=text;element.append(row);
     }
-    for (const text of (o.details || [])) {
-      const row=document.createElement('div'); row.className='message-detail'; row.textContent=text; element.append(row);
+    if (o.details?.length) {
+      const details=document.createElement('details');details.className='packet-details';
+      const summary=document.createElement('summary');summary.textContent=`Paketdetails (${o.details.length})`;details.append(summary);
+      const list=document.createElement('dl');
+      for (const field of o.details) {
+        const label=document.createElement('dt');label.textContent=field.label;
+        const value=document.createElement('dd');value.textContent=field.value;
+        list.append(label,value);
+      }
+      details.append(list);element.append(details);
     }
     return element;
   }
@@ -47,7 +55,25 @@
       if (!marker) {
         marker=L.marker([o.latitude,o.longitude],{icon:markerIcon(o)}).addTo(map);markers.set(o.key,marker);
       }
-      marker.setLatLng([o.latitude,o.longitude]);marker.setIcon(markerIcon(o));marker.bindPopup(popup(o));
+      marker.setLatLng([o.latitude,o.longitude]);marker.setIcon(markerIcon(o));
+      // Keep expanded details and scroll position across the 500 ms refresh.
+      const previous=marker.getPopup()?.getContent();
+      const wasExpanded=previous?.querySelector?.('.packet-details')?.open;
+      const scroll=previous?.querySelector?.('.packet-details')?.scrollTop || 0;
+      const content=popup(o);
+      const detailBox=content.querySelector('.packet-details');
+      if(detailBox) {
+        detailBox.open=Boolean(wasExpanded);
+        detailBox.addEventListener('toggle', () => {
+          if(marker.isPopupOpen() && marker.getPopup()?.getContent()===content) {
+            const position=detailBox.scrollTop;
+            marker.getPopup().update();
+            detailBox.scrollTop=position;
+          }
+        });
+      }
+      if(marker.getPopup()) marker.setPopupContent(content); else marker.bindPopup(content,{maxWidth:360,maxHeight:Math.max(100,map.getSize().y-100)});
+      if(detailBox) detailBox.scrollTop=scroll;
       const arrow=marker.getElement()?.querySelector('.vehicle-dot');
       if (arrow && o.kind==='CAM') arrow.style.transform=`rotate(${o.heading||0}deg)`;
     }
