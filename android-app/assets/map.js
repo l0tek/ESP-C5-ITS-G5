@@ -23,15 +23,30 @@
     const warning=o.kind==='DENM', infrastructure=['MAPEM','SREM'].includes(o.kind);
     return L.divIcon({className:'traffic-marker',html:`<span class="${warning?'event-dot':'vehicle-dot'}">${warning?'!':infrastructure?'●':'↑'}</span>`,iconSize:[30,30],iconAnchor:[15,15]});
   }
-  function popup(o) {
+  const rendered = new WeakMap();
+  function updateAge(element) {
+    const age=element?.querySelector?.('[data-received-ms]');
+    if(age) age.textContent=`Zuletzt vor ${Math.max(0,Math.floor((Date.now()-Number(age.dataset.receivedMs))/1000))} s`;
+  }
+  // Only live reception has a wall-clock age. Never replace details for a clock tick.
+  setInterval(() => {
+    for(const marker of markers.values()) {
+      if(marker.isPopupOpen()) updateAge(marker.getPopup()?.getContent());
+    }
+  },1000);
+  function popup(o, live) {
     const element=document.createElement('div');
     const title=document.createElement('strong'); title.textContent=`${o.kind} · ${o.station_id}`; element.append(title);
     for (const text of [ `${o.latitude.toFixed(6)}, ${o.longitude.toFixed(6)}`,
       o.speed_kmh == null ? null : `${o.speed_kmh.toFixed(1)} km/h`,
       o.heading == null ? null : `Richtung ${o.heading.toFixed(1)}°`,
-      `Zuletzt vor ${Math.max(0,Math.floor((Date.now()-o.received_ms)/1000))} s`, 'Signatur nicht geprüft']) {
+      'Signatur nicht geprüft']) {
       if (!text) continue;
       const row=document.createElement('div');row.textContent=text;element.append(row);
+    }
+    if(live) {
+      const age=document.createElement('div');age.dataset.receivedMs=String(o.received_ms);
+      element.append(age);updateAge(element);
     }
     if (o.details?.length) {
       const details=document.createElement('details');details.className='packet-details';
@@ -54,13 +69,17 @@
       let marker=markers.get(o.key);
       if (!marker) {
         marker=L.marker([o.latitude,o.longitude],{icon:markerIcon(o)}).addTo(map);markers.set(o.key,marker);
+        marker.on('popupopen', () => updateAge(marker.getPopup()?.getContent()));
       }
+      const signature=JSON.stringify([Boolean(snapshot.running),o]);
+      if(rendered.get(marker)===signature) continue;
+      rendered.set(marker,signature);
       marker.setLatLng([o.latitude,o.longitude]);marker.setIcon(markerIcon(o));
-      // Keep expanded details and scroll position across the 500 ms refresh.
+      // Only a changed observation replaces popup content; idle snapshots leave its DOM intact.
       const previous=marker.getPopup()?.getContent();
       const wasExpanded=previous?.querySelector?.('.packet-details')?.open;
       const scroll=previous?.querySelector?.('.packet-details')?.scrollTop || 0;
-      const content=popup(o);
+      const content=popup(o, Boolean(snapshot.running));
       const detailBox=content.querySelector('.packet-details');
       if(detailBox) {
         detailBox.open=Boolean(wasExpanded);

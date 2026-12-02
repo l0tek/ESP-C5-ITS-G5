@@ -39,6 +39,9 @@ Die Karte nutzt lokal mitgeliefertes Leaflet 1.9.4 und OpenStreetMap-Kacheln.
   Komplexe ETSI-Felder erscheinen teilweise in technischer Darstellung.
   Zeitmarken sind übertragene Werte, keine Restzeitprognose. Fahrspuren werden
   zunächst als Details angezeigt; geometrische Fahrspuroverlays folgen separat.
+  Importierte Aufnahmen bleiben statisch: kein „Zuletzt vor“-Zähler und kein
+  regelmäßiger Neuaufbau der Detailansicht. Auch im Livebetrieb werden
+  unveränderte Paketdetails nicht neu aufgebaut; nur der Alterszähler läuft.
   Die Ansicht enthält höchstens 128 Detailfelder pro Objekt und kürzt einzelne
   Werte nach 2048 Zeichen. Die Rohpakete im PCAP-Puffer bleiben vollständig.
 - Positionen, Stations-ID, CAM-Geschwindigkeit und Richtung; DENM-Ereignisse

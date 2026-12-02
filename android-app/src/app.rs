@@ -23,13 +23,20 @@ pub fn App() -> Element {
     use_future(move || {
         let rt = poll_runtime.clone();
         async move {
+            let mut last_json = String::new();
             loop {
                 let data = rt.snapshot();
-                if let Ok(json) = serde_json::to_string(&data) {
+                if let Ok(json) = serde_json::to_string(&data)
+                    && json != last_json
+                {
                     let _ = document::eval(&format!("window.__citsData={json};if(window.citsRender)window.citsRender(window.__citsData);")).await;
+                    last_json = json;
+                    snapshot.set(data);
                 }
-                snapshot.set(data);
-                recording.set(rt.recording_stats());
+                let stats = rt.recording_stats();
+                if *recording.peek() != stats {
+                    recording.set(stats);
+                }
                 let next = rt
                     .forwarder
                     .lock()
@@ -44,7 +51,9 @@ pub fn App() -> Element {
                         )
                     })
                     .unwrap_or_default();
-                forwarding.set(next);
+                if *forwarding.peek() != next {
+                    forwarding.set(next);
+                }
                 tokio::time::sleep(Duration::from_millis(500)).await;
             }
         }

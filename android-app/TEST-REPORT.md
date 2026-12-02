@@ -153,3 +153,24 @@ von Git ausgeschlossen. Die Quellen und der Bericht sind im Projekt enthalten.
   verbraucht. Paket-ID `org.l0tek.citsmap`, Manifestversion und SHA256 geprüft.
   `apksigner verify` erfolgreich; Zertifikat identisch mit der vorhandenen
   ARM64-APK 0.1.5. APK: `dist/cits-map-0.1.12-android-arm64.apk`.
+
+## Statische Importansicht vom 2. Dezember 2026
+
+- PCAP-/Logimporte und Demo zeigen keinen laufenden „Zuletzt vor“-Zähler.
+  Der Zähler ist ausschließlich während einer aktiven Liveverbindung sichtbar.
+- Unveränderte Dashboard-Daten werden nicht erneut an die Karte übertragen und
+  lösen keine erneute Aktualisierung der Dioxus-Anzeige aus. Leaflet ersetzt
+  Popup-Inhalte zusätzlich nur, wenn sich das jeweilige Objekt oder der
+  Livezustand ändert. Live-Alterszähler ändern nur ihre eigene Textzeile.
+- Browserregression mit echtem Leaflet: über 60 simulierte Sekunden und mehrere
+  identische Snapshots bleiben Import-Detailknoten, Scrollposition und
+  Aufklappzustand erhalten; ein MutationObserver bestätigt null DOM-Änderungen
+  im Popup. Der Live-Alterszähler läuft ohne Ersatz der Detailknoten weiter.
+  Nach Trennung verschwindet er. Sämtliche Popup-Prüfungen erfolgreich.
+- `cargo check --locked --features desktop`, `cargo fmt --check` und
+  `git diff --check` erfolgreich. Keine Decoderänderung.
+- ARM64-APK **0.1.13**, `versionCode` **14**, ausschließlich mit
+  `scripts/build-android.sh` erstellt. Paket-ID, Manifestversion, ZIP-Integrität,
+  SHA256 und APK-Signatur erfolgreich geprüft. Zertifikat identisch mit der
+  zuletzt neu installierten lokalen Version 0.1.12. Keine Geräteinstallation
+  dieses Builds auf ausdrücklichen Benutzerwunsch.
